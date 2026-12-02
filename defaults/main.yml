@@ -1,0 +1,14 @@
+---
+hiddify_manager_dir: /opt/hiddify-manager
+hiddify_manager_project_name: hiddify-manager
+hiddify_manager_container_name: hiddifymanager
+hiddify_manager_mariadb_container_name: hiddify-mariadb
+hiddify_manager_redis_container_name: hiddify-redis
+hiddify_manager_image: ghcr.io/hiddify/hiddify-manager
+hiddify_manager_image_tag: latest
+hiddify_manager_mariadb_image: mariadb:latest
+hiddify_manager_redis_image: redis:latest
+hiddify_manager_pull: true
+hiddify_manager_show_admin_link: true
+hiddify_manager_mysql_user: hiddifypanel
+hiddify_manager_mysql_database: hiddifypanel

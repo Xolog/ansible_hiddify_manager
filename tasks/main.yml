@@ -1,0 +1,125 @@
+---
+- name: Hiddify Manager | Check Ubuntu
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+    fail_msg: Hiddify Manager Docker install expects Ubuntu
+
+- name: Hiddify Manager | Check required secrets
+  ansible.builtin.assert:
+    that:
+      - hiddify_manager_mysql_password is defined
+      - hiddify_manager_mysql_password | length > 0
+      - hiddify_manager_redis_password is defined
+      - hiddify_manager_redis_password | length > 0
+    fail_msg: Set hiddify_manager_mysql_password and hiddify_manager_redis_password (e.g. in hiddify_manager_vault.yml)
+
+- name: Hiddify Manager | Check docker binary
+  ansible.builtin.command:
+    cmd: docker version
+  changed_when: false
+
+- name: Hiddify Manager | Check docker compose plugin
+  ansible.builtin.command:
+    cmd: docker compose version
+  changed_when: false
+
+- name: Hiddify Manager | Ensure data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ hiddify_manager_dir }}"
+    - "{{ hiddify_manager_dir }}/docker-data"
+    - "{{ hiddify_manager_dir }}/docker-data/mariadb_data"
+    - "{{ hiddify_manager_dir }}/docker-data/redis_data"
+
+- name: Hiddify Manager | Build compose definition
+  ansible.builtin.set_fact:
+    hiddify_manager_compose_definition:
+      services:
+        hiddifymanager:
+          image: "{{ hiddify_manager_image }}:{{ hiddify_manager_image_tag }}"
+          container_name: "{{ hiddify_manager_container_name }}"
+          restart: always
+          privileged: true
+          cap_add:
+            - NET_ADMIN
+          volumes:
+            - "{{ hiddify_manager_dir }}/docker-data/:/opt/hiddify-manager/data/"
+          network_mode: host
+          environment:
+            MYSQL_PASSWORD: "{{ hiddify_manager_mysql_password }}"
+            MYSQL_DATABASE: "{{ hiddify_manager_mysql_database }}"
+            MYSQL_USER: "{{ hiddify_manager_mysql_user }}"
+            SQLALCHEMY_DATABASE_URI: "mysql+mysqldb://{{ hiddify_manager_mysql_user }}:{{ hiddify_manager_mysql_password }}@127.0.0.1:3306/{{ hiddify_manager_mysql_database }}?charset=utf8mb4"
+            REDIS_PASSWORD: "{{ hiddify_manager_redis_password }}"
+            REDIS_URI_MAIN: "redis://:{{ hiddify_manager_redis_password }}@127.0.0.1:6379/1"
+          depends_on:
+            mariadb:
+              condition: service_healthy
+            redis:
+              condition: service_healthy
+        mariadb:
+          image: "{{ hiddify_manager_mariadb_image }}"
+          container_name: "{{ hiddify_manager_mariadb_container_name }}"
+          restart: always
+          ports:
+            - "127.0.0.1:3306:3306"
+          environment:
+            MARIADB_RANDOM_ROOT_PASSWORD: "1"
+            MYSQL_DATABASE: "{{ hiddify_manager_mysql_database }}"
+            MYSQL_USER: "{{ hiddify_manager_mysql_user }}"
+            MYSQL_PASSWORD: "{{ hiddify_manager_mysql_password }}"
+          volumes:
+            - "{{ hiddify_manager_dir }}/docker-data/mariadb_data:/var/lib/mysql"
+          healthcheck:
+            test: ["CMD", "healthcheck.sh", "--connect"]
+            interval: 5s
+            retries: 10
+        redis:
+          image: "{{ hiddify_manager_redis_image }}"
+          container_name: "{{ hiddify_manager_redis_container_name }}"
+          restart: always
+          ports:
+            - "127.0.0.1:6379:6379"
+          environment:
+            REDIS_PASSWORD: "{{ hiddify_manager_redis_password }}"
+          command:
+            - sh
+            - -c
+            - redis-server --requirepass "$$REDIS_PASSWORD"
+          volumes:
+            - "{{ hiddify_manager_dir }}/docker-data/redis_data:/data"
+          healthcheck:
+            test: ["CMD", "redis-cli", "-a", "$$REDIS_PASSWORD", "ping"]
+            interval: 5s
+            retries: 10
+  no_log: true
+
+- name: Hiddify Manager | Start stack
+  community.docker.docker_compose_v2:
+    project_name: "{{ hiddify_manager_project_name }}"
+    definition: "{{ hiddify_manager_compose_definition }}"
+    state: present
+    pull: "{{ 'always' if hiddify_manager_pull else 'missing' }}"
+  no_log: true
+
+- name: Hiddify Manager | Fetch admin link
+  community.docker.docker_container_exec:
+    container: "{{ hiddify_manager_container_name }}"
+    command: hiddify admin
+  register: hiddify_manager_admin
+  changed_when: false
+  failed_when: false
+  when: hiddify_manager_show_admin_link | bool
+
+- name: Hiddify Manager | Show admin link
+  ansible.builtin.debug:
+    msg: "{{ hiddify_manager_admin.stdout | default(hiddify_manager_admin.stderr, true) | default('admin link not ready yet', true) }}"
+  when:
+    - hiddify_manager_show_admin_link | bool
+    - hiddify_manager_admin is defined
